@@ -18,6 +18,7 @@ import {
   paginateWithDynamicWindows,
 } from "@revolut/revolut-x-api";
 import { RESOLUTIONS_MAP } from "../shared/common.js";
+import { tickerFreshness, tickerFreshnessSchema } from "../shared/ticker-freshness.js";
 
 export function registerMarketDataTools(server: McpServer): void {
   server.registerTool(
@@ -204,6 +205,8 @@ export function registerMarketDataTools(server: McpServer): void {
         "Get the LIVE bid/ask/mid/index/last-price and 24h market statistics for one or more trading pairs. " +
         "For historical price action use `get_candles`; this tool returns only a current snapshot.",
       inputSchema: {
+        max_age_ms: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
+          .describe("Optional response metadata age threshold in milliseconds. Informational only."),
         symbols: z
           .array(z.string())
           .optional()
@@ -230,6 +233,7 @@ export function registerMarketDataTools(server: McpServer): void {
         metadata: z.object({
           timestamp: z.number(),
         }),
+        freshness: tickerFreshnessSchema.optional(),
       },
       annotations: {
         title: "Get Tickers",
@@ -238,7 +242,7 @@ export function registerMarketDataTools(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async ({ symbols }) => {
+    async ({ symbols, max_age_ms }) => {
       const { getRevolutXClient, SETUP_GUIDE } = await import("../server.js");
 
       let result;
@@ -251,12 +255,16 @@ export function registerMarketDataTools(server: McpServer): void {
       }
 
       const tickers = result.data;
+      const freshness = max_age_ms === undefined ? {} : {
+        freshness: tickerFreshness(result.metadata?.timestamp, Date.now(), max_age_ms, tickers.length),
+      };
       if (!tickers.length) {
         return {
           ...textResult("No ticker data available."),
           structuredContent: {
             tickers,
             metadata: result.metadata,
+          ...freshness,
           },
         };
       }
@@ -285,6 +293,7 @@ export function registerMarketDataTools(server: McpServer): void {
         structuredContent: {
           tickers,
           metadata: result.metadata,
+          ...freshness,
         },
       };
     },
